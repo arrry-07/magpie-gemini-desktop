@@ -88,7 +88,7 @@ func printUsage() {
 
 用法:
   mgd auth sources | status | import | login | logout
-  mgd folder add <path> [--mode ro|rw] [--name <alias>]
+  mgd folder add [--mode ro|rw] [--name <alias>] <path>
   mgd folder list
   mgd folder remove <name-or-path>
   mgd serve [--port <n>]
@@ -121,7 +121,7 @@ func runFolder(args []string) error {
 			return err
 		}
 		if fs.NArg() != 1 {
-			return errors.New("用法: mgd folder add <path> [--mode ro|rw] [--name <alias>]")
+			return errors.New("用法: mgd folder add [--mode ro|rw] [--name <alias>] <path>")
 		}
 		var entry config.FolderAuth
 		if err := config.Update(sd, func(cfg *config.Config) error {

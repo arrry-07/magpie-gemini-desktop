@@ -2,6 +2,9 @@ package gate
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -13,6 +16,19 @@ import (
 	"github.com/arrry-07/magpie-gemini-desktop/internal/remote"
 )
 
+const maxCachedResults = 256
+
+type cachedCall struct {
+	reqHash string
+	res     remote.ToolResult
+}
+
+func callRequestHash(tool string, args map[string]any) string {
+	raw, _ := json.Marshal(args)
+	sum := sha256.Sum256(append([]byte(tool+"\x00"), raw...))
+	return hex.EncodeToString(sum[:16])
+}
+
 // TaskBinding 表示当前正在运行的一个任务会话及其授权范围。
 type TaskBinding struct {
 	TaskID         string
@@ -21,9 +37,43 @@ type TaskBinding struct {
 	Exec           *fsx.Executor
 	Backup         *backup.Manager
 
-	mu       sync.Mutex
-	closed   bool
-	readSHAs map[string]string
+	mu          sync.Mutex
+	closed      bool
+	readSHAs    map[string]string
+	results     map[string]cachedCall // M2-3: 幂等去重，绑定 call.ID + 请求摘要
+	resultOrder []string
+}
+
+func (b *TaskBinding) cachedResultLocked(callID, reqHash string) (res remote.ToolResult, dup bool, conflict bool) {
+	if callID == "" || b.results == nil {
+		return remote.ToolResult{}, false, false
+	}
+	c, ok := b.results[callID]
+	if !ok {
+		return remote.ToolResult{}, false, false
+	}
+	if c.reqHash != reqHash {
+		return remote.ToolResult{}, false, true
+	}
+	return c.res, true, false
+}
+
+func (b *TaskBinding) storeResultLocked(callID, reqHash string, res remote.ToolResult) {
+	if callID == "" {
+		return
+	}
+	if b.results == nil {
+		b.results = make(map[string]cachedCall)
+	}
+	if _, exists := b.results[callID]; !exists {
+		if len(b.resultOrder) >= maxCachedResults {
+			evict := b.resultOrder[0]
+			b.resultOrder = b.resultOrder[1:]
+			delete(b.results, evict)
+		}
+		b.resultOrder = append(b.resultOrder, callID)
+	}
+	b.results[callID] = cachedCall{reqHash: reqHash, res: res}
 }
 
 func (b *TaskBinding) recordReadLocked(relPath, sha string) {
@@ -263,8 +313,16 @@ func (g *Gate) Handle(ctx context.Context, call remote.ToolCall) remote.ToolResu
 		if !ok {
 			return auditDeny("invalid_args", "缺少字符串参数 content")
 		}
-		// 持有 binding.mu 覆盖 closed 检查到磁盘写入与审计，避免 Cancel/Revoke 后竞态落盘（FR-32）。
+		// 持有 binding.mu 覆盖 closed 检查、call.ID+参数摘要幂等去重到磁盘写入与审计，避免 Cancel/Revoke 后竞态落盘（FR-32 / NFR-05）。
+		reqHash := callRequestHash(tool, call.Args)
 		binding.mu.Lock()
+		if cached, dup, conflict := binding.cachedResultLocked(call.ID, reqHash); dup {
+			binding.mu.Unlock()
+			return cached
+		} else if conflict {
+			binding.mu.Unlock()
+			return auditDeny("idempotency_conflict", "同一 call.ID 被复用于不同工具或参数")
+		}
 		if ctx.Err() != nil || binding.closed {
 			binding.mu.Unlock()
 			return auditDeny("task_cancelled", "任务已取消，不再执行写入")
@@ -286,8 +344,9 @@ func (g *Gate) Handle(ctx context.Context, call remote.ToolCall) remote.ToolResu
 			BackupKey:    wr.BackupKey,
 			Allowed:      true,
 		})
-		binding.mu.Unlock()
 		res.Response = map[string]any{"ok": true, "path": wr.Path, "action": wr.Action, "sha256": wr.SHA256After, "backup": wr.Backup}
+		binding.storeResultLocked(call.ID, reqHash, res)
+		binding.mu.Unlock()
 		return res
 
 	case "replace_text":
@@ -299,8 +358,16 @@ func (g *Gate) Handle(ctx context.Context, call remote.ToolCall) remote.ToolResu
 		if !ok1 || !ok2 {
 			return auditDeny("invalid_args", "缺少 old_text 或 new_text 参数")
 		}
-		// 持有 binding.mu 覆盖 closed 检查到磁盘替换与审计，避免 Cancel/Revoke 后竞态落盘（FR-32）。
+		// 持有 binding.mu 覆盖 closed 检查、call.ID+参数摘要幂等去重到磁盘替换与审计，避免 Cancel/Revoke 后竞态落盘（FR-32 / NFR-05）。
+		reqHash := callRequestHash(tool, call.Args)
 		binding.mu.Lock()
+		if cached, dup, conflict := binding.cachedResultLocked(call.ID, reqHash); dup {
+			binding.mu.Unlock()
+			return cached
+		} else if conflict {
+			binding.mu.Unlock()
+			return auditDeny("idempotency_conflict", "同一 call.ID 被复用于不同工具或参数")
+		}
 		if ctx.Err() != nil || binding.closed {
 			binding.mu.Unlock()
 			return auditDeny("task_cancelled", "任务已取消，不再执行写入")
@@ -322,8 +389,9 @@ func (g *Gate) Handle(ctx context.Context, call remote.ToolCall) remote.ToolResu
 			BackupKey:    wr.BackupKey,
 			Allowed:      true,
 		})
-		binding.mu.Unlock()
 		res.Response = map[string]any{"ok": true, "path": wr.Path, "action": wr.Action, "sha256": wr.SHA256After, "backup": wr.Backup}
+		binding.storeResultLocked(call.ID, reqHash, res)
+		binding.mu.Unlock()
 		return res
 
 	default:

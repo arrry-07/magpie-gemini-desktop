@@ -4,7 +4,23 @@
 
 让 Orca 里的 Agent 通过 [Magpie](https://usemagpie.ai/) 调用 Gemini 桌面端的任务模式，在 Windows 本机、只在你授权的文件夹里读写文件。
 
-> **当前状态：规划阶段，还没有可用的程序。** 下一步是协议验证（M0），结果决定项目是否继续。
+> **当前状态：离线 MVP 已完成（M0-0~M0-2 + M1~M3 离线能力），全量 11 个测试包通过 Windows CI 设计与两轮 GPT-6.3 Astra 快审修复；真实 Google 登录 / M0-4~M0-6 端到端往返仍待有效测试凭据补验。**
+
+## 快速上手（离线/本地命令）
+
+```powershell
+go build -o bin\mgd.exe .\cmd\mgd
+
+.\bin\mgd.exe auth sources          # 查看认证来源能力（不读秘密）
+.\bin\mgd.exe folder add --mode ro D:\work\notes   # 授权文件夹（默认只读；flags 须放在路径前）
+.\bin\mgd.exe doctor                # 分层诊断（登录/配置/来源/额度未知）
+.\bin\mgd.exe magpie install        # 打印脱敏的 Magpie MCP 登记模板（不泄露密钥到 argv）
+.\bin\mgd.exe serve                 # 启动仅监听 127.0.0.1 的 MCP 服务
+.\bin\mgd.exe task list             # 查看历史任务与真实改动清单
+.\bin\mgd.exe task restore <id>     # 安全恢复（校验单硬链接且不覆盖后续新改）
+```
+
+> 真实任务需先通过 `mgd auth import --source gemini-cli --file <oauth_creds.json>` 或自备 `MGD_OAUTH_CLIENT_ID` 后执行 `mgd auth login --source browser-oauth`；仓库不内置任何 Google 客户端秘密。
 
 ## 它打算怎么工作
 

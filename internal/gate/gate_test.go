@@ -77,6 +77,20 @@ func TestGateEnforcesSourceModeConflictAndToolAllowlist(t *testing.T) {
 	if wr.Error != "" || wr.Response["backup"] != true {
 		t.Fatalf("write_file 失败或未备份: %+v", wr)
 	}
+	// M2-3: Exact duplicate call.ID + same tool/args returns cached result without re-executing write.
+	wrDup := g.Handle(context.Background(), remote.ToolCall{ConversationID: "conv-rw", ID: "6", Name: "write_file", Args: map[string]any{"path": "note.txt", "content": "v2"}})
+	if wrDup.Error != "" || wrDup.Response["sha256"] != wr.Response["sha256"] {
+		t.Fatalf("相同请求重复 call.ID 应返回幂等缓存结果: %+v", wrDup)
+	}
+	// M2-3: Same call.ID reused with different args must return idempotency_conflict.
+	wrConflict := g.Handle(context.Background(), remote.ToolCall{ConversationID: "conv-rw", ID: "6", Name: "write_file", Args: map[string]any{"path": "note.txt", "content": "tampered"}})
+	if !strings.HasPrefix(wrConflict.Error, "idempotency_conflict:") {
+		t.Fatalf("同一 call.ID 不同参数应报 idempotency_conflict: %+v", wrConflict)
+	}
+	diskBytes, _ := os.ReadFile(filepath.Join(workDir, "note.txt"))
+	if string(diskBytes) != "v2" {
+		t.Fatalf("重复 call.ID 竟再次修改磁盘: %q", string(diskBytes))
+	}
 
 	// 5. Revoke stops subsequent writes (FR-32)
 	g.Revoke("t2")

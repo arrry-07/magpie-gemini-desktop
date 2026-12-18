@@ -36,7 +36,11 @@
 - `os.Root` 在 Windows 上的拦截范围和缺口，见架构第 6.1 节。
 - `%USERPROFILE%\.gemini\oauth_creds.json` 的脱敏布尔核对：`google_accounts.json` 的 `active` 与 2 个 `old` 项均不匹配 `hjbc`；该文件已于 `2026-11-23T13:26:58Z` 过期，仅含 4 个 scope（含 `cloud-platform`，不含 `gemini`/`assistant`/`client_channel`）。
 - `%USERPROFILE%\.antigravity_cockpit` 下无非 Antigravity 的 Gemini 凭据文件；Orca 仅管 Antigravity 域账号，且 `hjbc` 因反重力侧封禁已不在 Orca。本机目前无可直接导入的 `hjbc` 桌面/CLI 域凭据。
-- 本机环境变量（`MGD_OAUTH*` / `GEMINI_*CLIENT` / `GOOGLE_*CLIENT` / `GEMINI_*TOKEN`）及常用目录（`.gemini`、`Downloads`、`Documents`、`Desktop`、`D:\codex` 深度 2）复查：除已过期的 `%USERPROFILE%\.gemini\oauth_creds.json` 外无其他 `oauth_creds*` 或 `client_secret*` 文件；按硬规则不触碰 Cockpit SQLite、Cookie、Credential Manager 或官方二进制，故 M0-4~M0-6 真机往返当前阻塞在合规凭据获取上。
+- 本机环境变量（`MGD_OAUTH*` / `GEMINI_*CLIENT` / `GOOGLE_*CLIENT` / `GEMINI_*TOKEN`）及常用目录（`.gemini`、`Downloads`、`Documents`、`Desktop`、`D:\codex` 深度 2）复查：除已过期的 `%USERPROFILE%\.gemini\oauth_creds.json` 外无其他 `oauth_creds*` 或 `client_secret*` 文件。
+- 只读核查 `%USERPROFILE%\.antigravity_cockpit`（未修改原库、未打印任何邮箱或令牌）：`antigravity_accounts.sqlite` 仅存索引（匹配到 6 个已标注反重力封禁的账号）；`accounts/*.json` 全部为 `AES-256-GCM` 加密信封（`kind: antigravity`、`version: 1`），无明文 `access_token`/`refresh_token` 且属 Antigravity 域，无法直接导入 `mgd` 探测 `robinfrontend-pa.googleapis.com`。
+- 全局硬规则已更新并同步（快照 `pre-read-rule-20261219`）：本地内容允许按需只读查看用于排查诊断（仍严禁打印/提交/外传原始秘密），未经明确授权不得修改、删除、覆盖、迁移或导出。
+- 无凭据真实网络探针实测：`internal/remote` 直连 `https://robinfrontend-pa.googleapis.com/assistant.mobile.robin.RobinService/GetUsageInfo` 通过 TLS/HTTP2/gRPC 握手，收到标准 `status=16`（`UNAUTHENTICATED`），证明 DNS/代理/HTTP2/gRPC 帧编解码与 trailer 错误解析全线通畅。
+- 新增 M1-8 `.github/workflows/ci.yml`（Windows `vet`/`test`/`build` + Linux 交叉编译，零密钥依赖）与 M2-3 `internal/gate` 的 `call.ID` 幂等防重放缓存（含回归单测，重连不重复写入）。
 - 全局规则已更新并同步（快照 `pre-avoid-neon-20261219`）：默认优先 `gemini-helium`（`high`），除非用户主动点名否则尽量不调用 `gemini-4-neon`；高风险/不确定处交 `codex/gpt-6.3-astra`（`high` + Fast 快审）。
 - `go vet ./...`、`go test -count=1 ./...`（11 个有测包全绿，含攻击测试集、BOM/CRLF 往返、备份失败禁覆盖、`Restore` 禁硬链接与禁覆盖新改、重启 `interrupted` 恢复、同目录写锁、NFR-01、mockcloud 端到端全链路、跨进程排他锁）、`go build -o bin\mgd.exe .\cmd\mgd`、Linux 交叉编译 `GOOS=linux go build ./...`、`mgd doctor`、`mgd magpie install` 全部通过；递归扫描 55 个源码/文档文件脱敏命中 `TOTAL_HITS: 0`。
 
