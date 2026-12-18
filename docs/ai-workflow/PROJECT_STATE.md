@@ -61,9 +61,9 @@
 
 ## 下一步
 
-1. 补齐任一反重力被封禁/非主力测试账号的合规桌面/CLI 域凭据（或自备 `MGD_OAUTH_CLIENT_ID` 走 `browser-oauth`），用专用空文件夹实测 M0-4 ~ M0-6（`probe usage` → `probe task` → `probe usage`），核验 H1–H8。
-2. H1 真机通过后，用真实 `mgd serve` + `mgd magpie install` 提示命令接入 Magpie，并在 Codex/Claude 中做 M3-2/M3-6 长任务与 20 题评测。
-3. 本轮已完成本地阶段提交（未执行 `git push`）；后续补验 H1–H8 通过后可按发布门禁推进。
+1. M0-A5 真机登录与 H1–H8 仍需维护者使用合规测试账号和专用空文件夹完成，属于真实 Google 环境门禁。
+2. 若 M0-A5 不成立，按 [AI Studio 兜底设计](../20261219-ai-studio-fallback-design.md) 保留离线文件安全基座，替换后端适配器。
+3. 离线收尾提交已推送到 `origin/main`。Tag、Release 和真实账号验证继续独立执行。
 
 ## 约束
 
