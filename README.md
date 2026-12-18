@@ -32,6 +32,8 @@ Agent（Codex / Claude / …）
 | [PRD](docs/20261218-v0.1-prd.md) | 做什么、不做什么、成功标准、风险 |
 | [架构](docs/20261218-v0.1-architecture.md) | 模块、流程、安全边界、接口 |
 | [路线图](docs/20261218-v0.1-roadmap.md) | 里程碑与迭代任务 |
+| [认证来源方案](docs/20261219-auth-source-plan.md) | 官方桌面端、Gemini CLI、Cockpit 的认证边界与 M0 验证 |
+| [项目状态](docs/ai-workflow/PROJECT_STATE.md) | 已验证、未验证与下一步 |
 | [参与贡献](CONTRIBUTING.md) | 提 issue 和 PR 的方法 |
 | [安全](SECURITY.md) | 漏洞如何私下报告 |
 
