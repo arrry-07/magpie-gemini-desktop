@@ -2,9 +2,24 @@
 
 [中文](README.md)
 
-Lets the agents you run in Orca hand file work to Gemini desktop's task mode through [Magpie](https://usemagpie.ai/). Files are read and written on your own Windows PC, only inside folders you have authorized.
+Lets the agents you run in Orca hand file work to Gemini desktop's task mode through [Magpie](https://usemagpie.ai/). Files are read and written on your own Windows PC, only inside folders you have authorized. The offline file-safety and task engine can be built and tested without a Google account.
 
-> **Status: planning. There is no usable program yet.** The next step is protocol validation (M0), which decides whether the project goes ahead.
+> **Status: offline MVP and pre-release engineering complete.** The local file executor, gate, backup and task engine are testable without an account. Real Google sign-in and M0-A5 device validation remain maintainer-only checks.
+
+## Quick start
+
+```powershell
+go build -o bin\mgd.exe .\cmd\mgd
+.\bin\mgd.exe auth sources
+.\bin\mgd.exe folder add --mode ro D:\work\notes
+.\bin\mgd.exe doctor --bundle .\mgd-doctor.zip
+.\bin\mgd.exe magpie install --print
+.\bin\mgd.exe magpie uninstall --print
+.\bin\mgd.exe autostart install --print
+.\bin\mgd.exe eval
+```
+
+`magpie install --print` and `autostart ... --print` only show a plan. They do not create local credentials or change Magpie, Startup, or the registry. `doctor --bundle` writes a new ZIP only after its fail-closed redaction scan. Run `go test -count=1 ./...` to execute the same offline suite used by CI.
 
 ## How it is meant to work
 
@@ -22,6 +37,8 @@ The design documents are in Chinese. Issues and pull requests in English are wel
 - [PRD](docs/20261218-v0.1-prd.md): scope, non-goals, success criteria, risks
 - [Architecture](docs/20261218-v0.1-architecture.md): modules, flows, security boundary, interfaces
 - [Roadmap](docs/20261218-v0.1-roadmap.md): milestones and tasks
+- [AI Studio fallback design](docs/20261219-ai-studio-fallback-design.md): backend seam and migration plan
+- [Project state](docs/ai-workflow/PROJECT_STATE.md): verified and unverified work
 - [Contributing](CONTRIBUTING.md) and [Security](SECURITY.md)
 
 ## Before you use it
@@ -30,6 +47,8 @@ The design documents are in Chinese. Issues and pull requests in English are wel
 - It relies on undocumented protocols. **Using it may violate Google's terms of service and your account may be restricted.** Do not use your main account.
 - The repository does not contain or accept official program files, OAuth credentials or tokens.
 - It has no features for evading quotas or abuse detection.
+- `doctor --bundle` exports only redacted runtime summaries, authentication metadata summaries and task states. It excludes prompts, file contents and complete private paths.
+- `autostart` targets the current user level and does not require administrator access. Use `--print` for a preview.
 
 ## Credits
 

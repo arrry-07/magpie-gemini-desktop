@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,8 +19,11 @@ import (
 	"github.com/arrry-07/magpie-gemini-desktop/internal/auth/material"
 	"github.com/arrry-07/magpie-gemini-desktop/internal/auth/source"
 	"github.com/arrry-07/magpie-gemini-desktop/internal/auth/store"
+	"github.com/arrry-07/magpie-gemini-desktop/internal/autostart"
 	"github.com/arrry-07/magpie-gemini-desktop/internal/backup"
 	"github.com/arrry-07/magpie-gemini-desktop/internal/config"
+	"github.com/arrry-07/magpie-gemini-desktop/internal/doctor"
+	"github.com/arrry-07/magpie-gemini-desktop/internal/eval"
 	"github.com/arrry-07/magpie-gemini-desktop/internal/gate"
 	"github.com/arrry-07/magpie-gemini-desktop/internal/mcpserver"
 	"github.com/arrry-07/magpie-gemini-desktop/internal/proto"
@@ -26,7 +31,14 @@ import (
 	"github.com/arrry-07/magpie-gemini-desktop/internal/task"
 )
 
-func stateDir() string { return config.DefaultStateDir() }
+var stateDirOverride string
+
+func stateDir() string {
+	if stateDirOverride != "" {
+		return stateDirOverride
+	}
+	return config.DefaultStateDir()
+}
 
 func tokenPath() string { return filepath.Join(stateDir(), "token.dat") }
 
@@ -72,7 +84,11 @@ func run(args []string) error {
 	case "magpie":
 		return runMagpie(args[1:])
 	case "doctor":
-		return runDoctor()
+		return runDoctor(args[1:])
+	case "autostart":
+		return runAutostart(args[1:])
+	case "eval":
+		return runEval(args[1:])
 	case "probe":
 		return runProbe(args[1:])
 	case "help", "-h", "--help":
@@ -95,10 +111,22 @@ func printUsage() {
   mgd task list
   mgd task restore <task-id>
   mgd magpie install [--print]
-  mgd doctor
+  mgd magpie uninstall [--print]
+  mgd doctor [--bundle <path.zip>]
+  mgd autostart status
+  mgd autostart install [--print]
+  mgd autostart uninstall [--print]
+  mgd eval
   mgd probe register | list-devices | unregister | usage | task
 
 说明: 仓库不内置 Google 客户端秘密，绝不读取官方应用 Cookie/私有数据库；文件夹授权只能由用户在命令行修改。`)
+}
+
+func runEval(args []string) error {
+	if len(args) != 0 {
+		return errors.New("用法: mgd eval")
+	}
+	return printJSON(eval.Run())
 }
 
 func runFolder(args []string) error {
@@ -318,66 +346,164 @@ func runTask(args []string) error {
 }
 
 func runMagpie(args []string) error {
-	if len(args) == 0 || args[0] != "install" {
-		return errors.New("用法: mgd magpie install [--print]")
+	if len(args) == 0 {
+		return errors.New("用法: mgd magpie install [--print] 或 mgd magpie uninstall [--print]")
 	}
-	fs := flag.NewFlagSet("magpie install", flag.ContinueOnError)
+	if args[0] != "install" && args[0] != "uninstall" {
+		return fmt.Errorf("未知 magpie 子命令: %s", args[0])
+	}
+	fs := flag.NewFlagSet("magpie "+args[0], flag.ContinueOnError)
 	printOnly := fs.Bool("print", false, "仅打印登记命令，不实际执行")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
+	}
+	if fs.NArg() != 0 {
+		return errors.New("magpie 子命令不接受位置参数")
+	}
+	if args[0] == "uninstall" {
+		fmt.Println("magpie library mcp remove gemini-desktop --local")
+		if *printOnly {
+			fmt.Println("仅打印卸载命令，未修改本机配置。")
+		} else {
+			fmt.Println("已输出 Magpie 卸载指引；本地 mgd 配置和认证材料保留。")
+		}
+		return nil
 	}
 	sd := stateDir()
 	cfg, err := config.Load(sd)
 	if err != nil {
 		return err
 	}
-	tok, created := cfg.EnsureAPIToken()
-	if created {
-		if err := cfg.Save(sd); err != nil {
-			return err
+	if !*printOnly {
+		if _, created := cfg.EnsureAPIToken(); created {
+			if err := cfg.Save(sd); err != nil {
+				return err
+			}
 		}
 	}
-	_ = tok
 	url := fmt.Sprintf("http://127.0.0.1:%d/mcp", cfg.Port)
-	// 安全边界：绝不把 Bearer 密钥放进子进程 argv 或打印到 stdout；从 config.json 读取后由用户自行传入。
+	// 安全边界：绝不把 Bearer 密钥放进子进程 argv 或打印到 stdout。
 	fmt.Printf("magpie library mcp add gemini-desktop %s header=Authorization=\"Bearer <API_TOKEN_FROM_CONFIG_JSON>\" --local\n", url)
-	fmt.Printf("提示：为避免密钥经命令行 argv 泄露，请从 %%LOCALAPPDATA%%\\magpie-gemini-desktop\\config.json 的 api_token 字段读取密钥后执行上述命令。\n")
+	fmt.Println("提示：请在 Magpie 中按需执行上述命令，并从本机配置安全读取访问密钥。")
 	if *printOnly {
+		fmt.Println("仅打印登记命令，未生成或保存本机访问密钥。")
 		return nil
 	}
+	fmt.Println("已准备本机访问密钥；未自动调用 Magpie 外部命令。")
 	return nil
 }
 
-func runDoctor() error {
+func runDoctor(args []string) error {
+	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
+	bundlePath := fs.String("bundle", "", "导出脱敏诊断包 ZIP 路径")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return errors.New("用法: mgd doctor [--bundle <path.zip>]")
+	}
 	sd := stateDir()
 	cfg, cfgErr := config.Load(sd)
 	mgr := newAuthManager()
 	meta, authErr := mgr.Metadata()
 
-	authStatus := map[string]any{"ok": authErr == nil}
+	authStatus := doctor.AuthSummary{OK: authErr == nil}
 	if authErr != nil {
-		authStatus["hint"] = "auth_required: 请通过 mgd auth import 或 mgd auth login 配置合规测试凭据"
+		authStatus.Hint = "auth_required"
 	} else {
-		authStatus["source"] = meta.Source
-		authStatus["expires_at"] = meta.ExpiresAt
-		authStatus["has_refresh"] = meta.HasRefresh
-		authStatus["scope_digest"] = meta.ScopeDigest
+		authStatus.Source = string(meta.Source)
+		if !meta.ExpiresAt.IsZero() {
+			authStatus.ExpiresAt = meta.ExpiresAt.UTC().Format(time.RFC3339)
+		}
+		authStatus.HasRefresh = meta.HasRefresh
+		authStatus.ScopeDigest = meta.ScopeDigest
 	}
 
-	cfgSummary := map[string]any{"ok": cfgErr == nil}
+	cfgSummary := doctor.ConfigSummary{OK: cfgErr == nil}
 	if cfgErr == nil && cfg != nil {
-		cfgSummary["folder_count"] = len(cfg.Folders)
-		cfgSummary["port"] = cfg.Port
-		cfgSummary["has_api_key"] = cfg.APIToken != ""
+		cfgSummary.FolderCount = len(cfg.Folders)
+		cfgSummary.FolderModes = make([]string, 0, len(cfg.Folders))
+		for _, folder := range cfg.Folders {
+			cfgSummary.FolderModes = append(cfgSummary.FolderModes, folder.Mode)
+		}
+		cfgSummary.Port = cfg.Port
+		cfgSummary.HasAPIToken = cfg.APIToken != ""
 	}
-	report := map[string]any{
-		"auth":    authStatus,
-		"config":  cfgSummary,
-		"sources": source.Discover(),
-		"quota":   "unknown",
-		"channel": "not_probed_offline",
+	report, err := doctor.BuildReport(doctor.Options{
+		StateDir:  sd,
+		Platform:  runtime.GOOS,
+		GoVersion: runtime.Version(),
+		Config:    cfgSummary,
+		Auth:      authStatus,
+		Sources:   source.Discover(),
+		Quota:     "unknown",
+		Channel:   "not_probed_offline",
+	})
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(*bundlePath) != "" {
+		if err := doctor.WriteBundle(*bundlePath, report); err != nil {
+			return err
+		}
+		fmt.Println("脱敏诊断包已生成。")
+		return nil
 	}
 	return printJSON(report)
+}
+
+func runAutostart(args []string) error {
+	if len(args) == 0 {
+		return errors.New("缺少 autostart 子命令（status / install / uninstall）")
+	}
+	fs := flag.NewFlagSet("autostart "+args[0], flag.ContinueOnError)
+	printOnly := fs.Bool("print", false, "仅打印计划，不修改当前用户自启目录")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return errors.New("autostart 子命令不接受位置参数")
+	}
+	dir, err := autostart.DefaultStartupDir()
+	if err != nil {
+		return err
+	}
+	switch args[0] {
+	case "status":
+		installed, err := autostart.Status(dir)
+		if err != nil {
+			return err
+		}
+		return printJSON(map[string]any{"installed": installed})
+	case "install":
+		if *printOnly {
+			fmt.Println("当前用户登录自启计划：创建 mgd 自启项并启动 mgd serve。")
+			fmt.Println("仅打印计划，未修改真实 Startup 目录。")
+			return nil
+		}
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		if err := autostart.Install(dir, exe); err != nil {
+			return err
+		}
+		fmt.Println("已安装当前用户级登录自启项。")
+		return nil
+	case "uninstall":
+		if *printOnly {
+			fmt.Println("当前用户登录自启计划：删除 mgd 自启项并保留项目配置。")
+			fmt.Println("仅打印计划，未修改真实 Startup 目录。")
+			return nil
+		}
+		if err := autostart.Uninstall(dir); err != nil {
+			return err
+		}
+		fmt.Println("已卸载当前用户级登录自启项。")
+		return nil
+	default:
+		return fmt.Errorf("未知 autostart 子命令: %s", args[0])
+	}
 }
 
 func runAuth(args []string) error {

@@ -341,23 +341,48 @@ func RefreshToken(ctx context.Context, cfg OAuthConfig, prev *material.Material)
 }
 
 func exchangeToken(ctx context.Context, cfg OAuthConfig, form url.Values, accountRef, fallbackScope, provPrefix string) (*material.Material, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.tokenURL(), strings.NewReader(form.Encode()))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err := cfg.httpClient().Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
-	if err != nil {
-		return nil, err
+	const maxAttempts = 2
+	var body []byte
+	var statusCode int
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.tokenURL(), strings.NewReader(form.Encode()))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		resp, err := cfg.httpClient().Do(req)
+		if err != nil {
+			if ctx.Err() != nil || attempt == maxAttempts || !retryableOAuthError(err) {
+				return nil, err
+			}
+			if err := waitOAuthRetry(ctx, attempt); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		statusCode = resp.StatusCode
+		body, err = io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+		_ = resp.Body.Close()
+		if err != nil {
+			if ctx.Err() != nil || attempt == maxAttempts || !retryableOAuthError(err) {
+				return nil, err
+			}
+			if err := waitOAuthRetry(ctx, attempt); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if statusCode != http.StatusOK && statusCode >= 500 && attempt < maxAttempts {
+			if err := waitOAuthRetry(ctx, attempt); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		break
 	}
 	defer clear(body)
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("OAuth 令牌端点返回 HTTP %d", resp.StatusCode)
+	if statusCode != http.StatusOK {
+		return nil, fmt.Errorf("OAuth 令牌端点返回 HTTP %d", statusCode)
 	}
 	var raw struct {
 		AccessToken  string `json:"access_token"`
@@ -393,6 +418,26 @@ func exchangeToken(ctx context.Context, cfg OAuthConfig, form url.Values, accoun
 		Scope:        scope,
 		Provenance:   provPrefix + time.Now().UTC().Format(time.RFC3339),
 	}, nil
+}
+
+func retryableOAuthError(err error) bool {
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && (netErr.Timeout() || netErr.Temporary())
+}
+
+func waitOAuthRetry(ctx context.Context, attempt int) error {
+	delay := time.Duration(attempt) * 100 * time.Millisecond
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 func openSystemBrowser(target string) error {

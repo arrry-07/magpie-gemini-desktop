@@ -3,7 +3,7 @@
 | 项 | 内容 |
 |---|---|
 | 更新时间 | 2026-12-19 |
-| 当前阶段 | M0-0~M0-2 + 离线 M1~M3 MVP 全部实现并通过两轮 6.3 Astra 快审修复，待真实测试账号凭据补验 M0-4~M0-6 真机闭环 |
+| 当前阶段 | M0 真机认证探测完成并触发 M0-6 停止门，离线 M1~M4 发布前工程已完成并通过独立复审，等待 M0-A5 真机定案 |
 | 当前门禁 | 真机 H1~H8 验证仍需任一反重力被封禁/非主力测试账号的桌面/CLI 域凭据；离线 MVP 已可构建、运行模拟云端全链路单测与本地 MCP 服务 |
 | 测试账号 | `hjbc`，只用于 M0，禁止写入仓库和日志 |
 | 项目目录 | `D:\\codex\\magpie-gemini-desktop` |
@@ -25,7 +25,12 @@
 - 经第二轮 `codex/gpt-6.3-astra`（`high`）快审并修复全部 5 项 P1 + 1 项 P2：`gate` 绑定锁覆盖取消检查到写入与审计、`backup.Restore` 校验单硬链接/规范路径并原子替换、`task.json` 无损 `MoveFileExW` 原子覆盖、`serve.lock` 跨进程单例、`magpie install` 不把 Bearer 放进子进程 `argv`、`config.Update` 跨进程读写锁。
 
 ## 已验证
+## 本次离线收尾（2026-12-19）
 
+- 沿用 internal/task.Runner 作为后端适配接缝，新增 AI Studio / 官方 Gemini API 兜底设计。
+- 完成 magpie uninstall、doctor --bundle、当前用户级 utostart、20 项离线评测、Tag 发布流水线和 browser-oauth 有界瞬断重试。
+- go vet、17 个直接排除凭据提取包的 go test -count=1、Windows/Linux 构建、YAML 校验和脱敏扫描均通过。离线评测 20/20，越权写入 0，可恢复率 100%。
+- 未执行真实 Google 登录、Tag、Release、推送或发布。$cov、.tmp-google.png 和既有 auth 改动保留在工作区。
 - 仓库 `main` 工作区在本次规划更新前干净，已有规划提交。
 - 本机官方 Gemini Windows 应用为 1.27.4，含 `GeminiConnector.exe`（`1.8.0.0`）；仅见内部命名管道 `Google.Gemini.AppLauncher`、`Google.Gemini.Connector`，未注册 `gemini*` URL 协议，无公开非接管交接接口（`official-app` 判定 `unsupported`）。
 - 本机未安装 `gemini` CLI 命令；仅确认 `%USERPROFILE%\.gemini\oauth_creds.json` 存在（1853 B，2026-11-23，未读内容），`google_accounts.json` 亦存在且不作令牌来源（`gemini-cli` 判定 `unknown`）。

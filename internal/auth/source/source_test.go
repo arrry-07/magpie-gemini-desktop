@@ -1,10 +1,18 @@
 package source
 
 import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/arrry-07/magpie-gemini-desktop/internal/auth/material"
 )
@@ -69,5 +77,75 @@ func TestDiscoverMatchesM00(t *testing.T) {
 	}
 	if got[material.SourceGeminiCLI] != StatusUnknown || got[material.SourceBrowserOAuth] != StatusUnknown {
 		t.Fatalf("gemini-cli 和 browser-oauth 应为 unknown: %+v", got)
+	}
+}
+
+func TestExchangeTokenRetriesTransientEOF(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				http.Error(w, "hijack unsupported", http.StatusInternalServerError)
+				return
+			}
+			conn, _, err := hj.Hijack()
+			if err != nil {
+				http.Error(w, "hijack failed", http.StatusInternalServerError)
+				return
+			}
+			_ = conn.Close()
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"access_token":"access","expires_in":60}`)
+	}))
+	defer srv.Close()
+
+	cfg := OAuthConfig{ClientID: "test-client", TokenURL: srv.URL, HTTPClient: srv.Client()}
+	got, err := exchangeToken(context.Background(), cfg, url.Values{"code": {"test-code"}}, "test", "scope", "test:")
+	if err != nil {
+		t.Fatalf("瞬断后应成功重试: %v", err)
+	}
+	if got.AccessToken != "access" || calls.Load() != 2 {
+		t.Fatalf("重试结果异常: got=%+v calls=%d", got, calls.Load())
+	}
+}
+
+func TestExchangeTokenDoesNotRetryClientError(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		http.Error(w, "invalid", http.StatusBadRequest)
+	}))
+	defer srv.Close()
+
+	cfg := OAuthConfig{ClientID: "test-client", TokenURL: srv.URL, HTTPClient: srv.Client()}
+	_, err := exchangeToken(context.Background(), cfg, url.Values{"code": {"test-code"}}, "test", "scope", "test:")
+	if err == nil || !strings.Contains(err.Error(), "HTTP 400") {
+		t.Fatalf("4xx 应直接返回: %v", err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("4xx 不应重试: calls=%d", calls.Load())
+	}
+}
+
+func TestExchangeTokenRetryRespectsCancellation(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		http.Error(w, "temporary", http.StatusBadGateway)
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	cfg := OAuthConfig{ClientID: "test-client", TokenURL: srv.URL, HTTPClient: srv.Client()}
+	_, err := exchangeToken(ctx, cfg, url.Values{"code": {"test-code"}}, "test", "scope", "test:")
+	if err == nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("重试退避应尊重取消: %v", err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("取消后不应发起第二次请求: calls=%d", calls.Load())
 	}
 }
