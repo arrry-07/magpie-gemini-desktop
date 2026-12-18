@@ -1,0 +1,37 @@
+name: 问题反馈 / Bug report
+description: 结果和预期不一样 / Something does not work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么 / What happened
+      description: 写清你做了什么、期望什么、实际看到什么。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤 / Steps to reproduce
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: 环境 / Environment
+      placeholder: 本项目版本、Windows 版本、Magpie 版本、使用的 Agent
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志 / Logs
+      description: 粘贴前请删掉令牌、邮箱、设备编号和个人路径。
+      render: text
+  - type: checkboxes
+    id: check
+    attributes:
+      label: 提交前确认 / Before submitting
+      options:
+        - label: 内容里没有令牌、邮箱等个人信息 / No tokens, emails or personal data included
+          required: true

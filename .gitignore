@@ -1,0 +1,28 @@
+# 构建产物
+/bin/
+/dist/
+*.exe
+*.test
+coverage.out
+
+# 本地状态与凭据，任何情况下都不入库
+*.token
+token.dat
+config.local.json
+client_secret*.json
+.env
+.env.*
+!.env.example
+*.har
+*.log
+
+# 官方客户端文件，不入库也不分发
+*.asar
+/vendor-official/
+
+# 编辑器与 Agent 本地状态
+.vscode/
+.idea/
+.serena/
+.claude/settings.local.json
+.orca/

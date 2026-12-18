@@ -1,0 +1,18 @@
+name: 功能建议 / Feature request
+description: 想要的功能，或对规划的意见 / An idea, or feedback on the plan
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 想解决什么问题 / What problem does it solve
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: 希望怎么做 / Proposed solution
+  - type: textarea
+    id: other
+    attributes:
+      label: 考虑过的其他做法 / Alternatives
